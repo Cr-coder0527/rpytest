@@ -15,6 +15,8 @@ Earlier history is on the [documentation site](https://docs.neullabs.com/rpytest
 
 ### Fixed
 
+- `--daemon-status` checks the socket the daemon actually uses (fixes false
+  "unhealthy" on macOS) (#112)
 - A daemon started by the CLI writes its output to `rpytest.log` in the
   runtime directory (`$XDG_RUNTIME_DIR` or the temp dir) instead of
   discarding it; connect failures and `--daemon-status` show the path (#62)
