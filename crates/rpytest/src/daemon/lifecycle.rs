@@ -44,7 +44,7 @@ impl Default for LifecycleConfig {
             .unwrap_or_else(std::env::temp_dir);
 
         Self {
-            socket_path: runtime_path.join("rpytest.sock"),
+            socket_path: rpytest_ipc::default_socket_path(),
             pid_file: runtime_path.join("rpytest.pid"),
             log_file: runtime_path.join("rpytest.log"),
             max_restarts: 3,
@@ -920,10 +920,55 @@ mod tests {
     fn test_lifecycle_config_default() {
         let config = LifecycleConfig::default();
         assert_eq!(config.max_restarts, 3);
-        assert!(config
-            .socket_path
-            .to_string_lossy()
-            .contains("rpytest.sock"));
+        assert_eq!(config.socket_path, rpytest_ipc::default_socket_path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_socket_matches_ipc_with_and_without_runtime_dir() {
+        const CHILD: &str = "RPYTEST_LIFECYCLE_SOCKET_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let config = LifecycleConfig::default();
+            assert_eq!(config.socket_path, rpytest_ipc::default_socket_path());
+
+            let runtime_path = std::env::var_os("XDG_RUNTIME_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            assert_eq!(config.pid_file, runtime_path.join("rpytest.pid"));
+            assert_eq!(config.log_file, runtime_path.join("rpytest.log"));
+            return;
+        }
+
+        // Isolate changes to the environment from other parallel tests.
+        // A custom TMPDIR also reproduces the macOS fallback on Linux.
+        let dir = tempdir().unwrap();
+        let runtime_dir = dir.path().join("runtime");
+        fs::create_dir(&runtime_dir).unwrap();
+
+        for xdg in [Some(runtime_dir.as_path()), None] {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "daemon::lifecycle::tests::default_socket_matches_ipc_with_and_without_runtime_dir",
+                ])
+                .env(CHILD, "1")
+                .env("TMPDIR", dir.path());
+
+            if let Some(path) = xdg {
+                child.env("XDG_RUNTIME_DIR", path);
+            } else {
+                child.env_remove("XDG_RUNTIME_DIR");
+            }
+
+            let output = child.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "XDG_RUNTIME_DIR={xdg:?}: {stdout}\n{stderr}"
+            );
+        }
     }
 
     #[test]
